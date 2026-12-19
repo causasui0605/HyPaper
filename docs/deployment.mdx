@@ -82,6 +82,8 @@ The Dockerfile uses a multi-stage build (node:22-alpine) that strips dev depende
 | `RATE_LIMIT_WINDOW_MS` | `60000` | No | Rate limit window in ms |
 | `WS_SILENCE_MS` | `30000` | No | HL WebSocket silence watchdog: no message for this long terminates and reconnects the socket; also the `/health/feeds` stale threshold |
 | `WS_PING_MS` | `20000` | No | Interval of the `{"method":"ping"}` heartbeat; must be below `WS_SILENCE_MS` |
+| `META_REFRESH_MS` | `600000` | No | Interval of the validated re-read of main-dex HL `meta` into the stored asset metadata (builder dexes are refreshed, with the same validation, by their `EXTRA_DEX_CTX_REFRESH_MS` poll) |
+| `META_MAX_AGE_MS` | `3600000` | No | Order placement on a dex is refused when its last successful metadata refresh is older than this; must be above `META_REFRESH_MS` (and, when `EXTRA_DEXS` is set, above `EXTRA_DEX_CTX_REFRESH_MS`, which must also not exceed `META_REFRESH_MS`); shown per dex under `meta` in `/health/feeds` |
 
 ## Database setup
 

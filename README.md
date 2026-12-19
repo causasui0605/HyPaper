@@ -58,6 +58,8 @@ FUNDING_ENABLED=true
 FUNDING_INTERVAL_MS=28800000
 WS_SILENCE_MS=30000
 WS_PING_MS=20000
+META_REFRESH_MS=600000
+META_MAX_AGE_MS=3600000
 ```
 
 `WS_SILENCE_MS` (default `30000`) is the HL WebSocket silence watchdog: if no
@@ -67,6 +69,63 @@ terminated, and reconnected through the normal backoff, re-sending every
 subscription. `WS_PING_MS` (default `20000`) is the interval of HL's
 application-level `{"method":"ping"}` heartbeat; it must be below
 `WS_SILENCE_MS` or startup fails.
+
+`META_REFRESH_MS` (default `600000`) is the interval at which the worker
+re-reads HL `meta` for the main dex into `market:meta`. Each `EXTRA_DEXS` entry
+is refreshed by its existing `EXTRA_DEX_CTX_REFRESH_MS` poll (default `15000`),
+which now writes that dex's `market:assetmap` entries through the same check.
+`clearinghouseState` and order handling read `maxLeverage` / `szDecimals` from
+these stored copies. A new value is written only if it is valid: a non-empty
+universe with unique names, a positive integer `maxLeverage` and an integer
+`szDecimals` per coin, and every stored coin still at its stored index under the
+same name. A changed `maxLeverage`, `szDecimals` or `onlyIsolated` is logged per
+coin (`Asset metadata changed`); a listing appended at the end is accepted and
+logged (`New asset listed`). A missing, renamed or moved coin is refused:
+the stored metadata of that dex is not written and the refresh is logged and
+recorded as an error, because the wire asset index of an existing coin must
+never change under open positions. On a refused builder-dex poll, prices (mark,
+oracle, mid, funding ctx) still update for coins already in `market:assetmap`,
+each paired with the payload's own name for it, never by stored index; a new
+or ambiguous name gets no price. An HTTP failure writes nothing. Every metadata
+write of a periodic refresh is a MULTI whose per-command results are checked
+(main dex: one `SET` of `market:meta`; builder dex: one `HSET` of all its
+`market:assetmap` entries); the startup seed is unchanged and writes with a
+plain `SET` and a pipeline (whose results are checked);
+a failed write, like a failed price write, is logged and recorded as a refresh
+failure and never resets the age. On an accepted builder-dex poll the prices are written
+first and the asset map is committed only after they succeed, so a failed price
+write leaves the stored metadata as it was and the next clean poll applies and
+logs the change once. A builder-dex poll also checks every price context it would
+write: one per universe entry, each with `markPx`, `oraclePx`, `funding`,
+`openInterest`, `prevDayPx` and `dayNtlVlm` as non-empty finite decimal strings,
+and `midPx` / `premium` present as either an explicit null (HL sends null for
+a market with an empty book; stored as before) or a finite decimal string. If any is wrong, an accepted-metadata poll writes
+nothing and is recorded as a failure; a refused-metadata poll writes prices
+only for known coins with a valid context (none if the context array does not
+match the universe). A periodic refresh needs the stored baseline written by
+the startup seed: if `market:meta` is absent or unparseable, or a builder dex's
+`market:assetmap` range is empty or has a gap, or the stored baseline has fewer
+coins than the last successful seed or refresh (kept in memory), the refresh is refused, logged as
+an error (`Asset metadata baseline missing; refresh refused; a restart reseeds
+it`) and recorded as a failure; nothing is written, not even builder prices. Only
+the startup seed creates a baseline. Every stored and upstream value is shape-checked before
+use. A malformed stored entry fails only the builder dex whose wire range it
+sits in; entries outside every configured range are ignored. A main-dex refresh
+refuses any coin name containing `:` (builder-qualified names belong only to
+builder registries). Each builder dex's dex index (and so its wire range) is
+pinned by its startup seed: a poll that finds the dex at another index is
+refused (`a restart reseeds it`), and the order check decides which dex owns a
+wire from these pinned ranges, never from the stored coin name. Only canonical
+decimal wire keys (`0` or digits without a leading zero) are accepted. The startup seed is unchanged and
+counts as the first successful refresh.
+
+`META_REFRESH_MS` and, when `EXTRA_DEXS` is set, `EXTRA_DEX_CTX_REFRESH_MS` must be at most `2147483647` (the Node timer limit).
+
+`META_MAX_AGE_MS` (default `3600000`, must be above `META_REFRESH_MS`; when `EXTRA_DEXS` is set, `EXTRA_DEX_CTX_REFRESH_MS` must also be below it and must not exceed `META_REFRESH_MS`, or startup fails): when a
+dex has had no successful refresh for longer than this, `POST /exchange`
+`order` actions touching an asset of that dex are refused with HTTP 503 and
+`{"status":"err","response":"asset metadata for dex <dex> is stale: ..."}`.
+Reads and other actions go on. The next successful refresh clears the refusal.
 
 Bring your own Redis — any Redis 7+ works (local, Docker, Upstash, Redis Cloud, etc.).
 
@@ -127,7 +186,14 @@ entry), `activeAssetCtx` (main-dex mark subscriptions).
     "allMids:xyz": { "lastUpdateMs": 1792060318000, "ageMs": 2000, "stale": false },
     "activeAssetCtx": { "lastUpdateMs": 1792060320000, "ageMs": 0, "stale": false }
   },
-  "unexpected": {}
+  "unexpected": {},
+  "meta": {
+    "maxAgeMs": 3600000,
+    "main": { "lastSuccessMs": 1792060200000, "ageMs": 120000, "stale": false, "lastErrorMs": null, "lastError": null },
+    "extraDexs": {
+      "xyz": { "lastSuccessMs": 1792060200000, "ageMs": 120000, "stale": false, "lastErrorMs": null, "lastError": null }
+    }
+  }
 }
 ```
 
@@ -138,6 +204,13 @@ Nothing is synthesized for a stale feed. `feeds` holds exactly the families the
 current config expects; any other stored family (for example a dex since removed
 from `EXTRA_DEXS`) is listed under `unexpected` in the same shape and never
 affects `status` or the HTTP code.
+
+`meta` reports the asset-metadata refresh per dex (`main` and each `EXTRA_DEXS`
+entry under `extraDexs`): `lastSuccessMs` / `ageMs` of the last successful
+refresh (the startup seed counts), and `lastErrorMs` / `lastError` of the most
+recent failed one (kept after a later success). A dex is `stale` when it has no
+success or `ageMs > maxAgeMs` (= `META_MAX_AGE_MS`); orders on it are then
+refused. `meta` is informational and does not change `status` or the HTTP code.
 
 ### `POST /info`
 

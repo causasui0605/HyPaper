@@ -1,6 +1,14 @@
 # HYPAPER-META-REFRESH — the stored asset metadata follows the venue
 
-- status: ready (opened 2026-12-19, dylan "在 HyPaper 仓库开里程碑")
+- status: implemented, review NOT approved (2026-12-19; codex reviewed 8 cycles, each returned revise; by dylan's
+  decision after cycle 7 the cycle-8 findings are recorded below as known issues and not fixed; build clean, 477 tests)
+- known issues (codex cycle 8, all need Redis state HyPaper does not write itself):
+  1. src/engine/asset.ts order guard: a builder-qualified name (e.g. xyz:CL) stored inside market:meta on a main-dex
+     wire is accepted while main is fresh and xyz is stale.
+  2. src/worker/index.ts main-dex refresh: no upper bound on the universe length; an appended listing at index
+     >= BUILDER_DEX_ASSET_BASE (100000) would be accepted.
+  3. src/worker/index.ts builder baseline read: an out-of-range stored record is parsed and validated before it is
+     skipped; a deeply nested invalid value can make the diagnostic's JSON.stringify throw and fail every builder dex.
 - found: on the AWS host the app ran from 2026-10-19 to 2026-12-19 without a restart. HL cut the main-dex `maxLeverage` of
   FARTCOIN and XPL from 10 to 5 in that time, and listed one new coin (235 against 234 stored). HyPaper's stored copy kept
   the old values. Every new position got `maxLeverage` 10, because `getAssetMetadata` reads it from `market:meta`.
@@ -18,7 +26,14 @@
    `maxLeverage` and an integer `szDecimals` for every entry, and every coin that is already stored at the same index
    with the same name. A changed `maxLeverage` or `szDecimals` is logged per coin (coin, old, new). A new
    listing appended at the end is accepted and logged. A coin missing, renamed or moved to another index is refused:
-   nothing is written for that dex, and an error is logged. The wire asset index of an existing coin must never change
+   no metadata is written for that dex (`market:meta` / that dex's `market:assetmap` stay as stored), and an error is
+   logged. Clarified 2026-12-19 after review cycle 1: "nothing is written" means the stored metadata. On a builder dex
+   the same poll's prices (mark, oracle, mids, funding inputs) are still written for names already stored, each paired
+   with its own name in that payload, so a refused metadata change does not freeze the dex's prices; an HTTP failure
+   writes nothing. Clarified 2026-12-19 after review cycle 3: a builder-dex price context is valid when markPx,
+   oraclePx, funding, openInterest, prevDayPx and dayNtlVlm are non-empty decimal strings; midPx and premium may be
+   null (HL sends null for a market with an empty book: 25 of 158 xyz markets on 2026-12-19) and are then stored as
+   before this milestone. The wire asset index of an existing coin must never change
    under open positions.
 2. **Fail closed.** A refresh that fails (HTTP error, timeout, invalid payload, refused change) leaves the stored copy
    untouched and records the failure. After `META_MAX_AGE_MS` (default 3600000) without a successful refresh of a dex,

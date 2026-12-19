@@ -68,9 +68,35 @@ const envSchema = z.object({
   // Poll interval for extra-dex metaAndAssetCtxs (mids/mark/funding refresh
   // belt in addition to the per-dex allMids WS subscription).
   EXTRA_DEX_CTX_REFRESH_MS: z.coerce.number().default(15_000),
+  // Interval of the validated re-read of main-dex `meta` into market:meta.
+  // Builder dexes are refreshed (validated) by their EXTRA_DEX_CTX_REFRESH_MS poll.
+  // A setInterval delay above 2^31-1 ms overflows to 1 ms in Node.
+  META_REFRESH_MS: z.coerce.number().int().positive().max(2_147_483_647).default(600_000),
+  // A dex whose last successful metadata refresh is older than this refuses
+  // order placement until a refresh succeeds again.
+  META_MAX_AGE_MS: z.coerce.number().int().positive().default(3_600_000),
 }).superRefine((value, ctx) => {
   if (value.WS_PING_MS >= value.WS_SILENCE_MS) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['WS_PING_MS'], message: 'WS_PING_MS must be below WS_SILENCE_MS' });
+  }
+  if (value.META_REFRESH_MS >= value.META_MAX_AGE_MS) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['META_REFRESH_MS'], message: 'META_REFRESH_MS must be below META_MAX_AGE_MS' });
+  }
+  // Builder dexes refresh their metadata on the ctx poll: never less often
+  // than META_REFRESH_MS. Checked only when a builder dex is configured.
+  if (extraDexList(value.EXTRA_DEXS).length > 0) {
+    if (!Number.isSafeInteger(value.EXTRA_DEX_CTX_REFRESH_MS) || value.EXTRA_DEX_CTX_REFRESH_MS < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['EXTRA_DEX_CTX_REFRESH_MS'], message: 'EXTRA_DEX_CTX_REFRESH_MS must be a positive integer when EXTRA_DEXS is set' });
+    }
+    if (value.EXTRA_DEX_CTX_REFRESH_MS > 2_147_483_647) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['EXTRA_DEX_CTX_REFRESH_MS'], message: 'EXTRA_DEX_CTX_REFRESH_MS must be at most 2147483647 when EXTRA_DEXS is set' });
+    }
+    if (value.EXTRA_DEX_CTX_REFRESH_MS > value.META_REFRESH_MS) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['EXTRA_DEX_CTX_REFRESH_MS'], message: 'EXTRA_DEX_CTX_REFRESH_MS must not exceed META_REFRESH_MS when EXTRA_DEXS is set' });
+    }
+    if (value.EXTRA_DEX_CTX_REFRESH_MS >= value.META_MAX_AGE_MS) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['EXTRA_DEX_CTX_REFRESH_MS'], message: 'EXTRA_DEX_CTX_REFRESH_MS must be below META_MAX_AGE_MS when EXTRA_DEXS is set' });
+    }
   }
   if (!value.CASH_LEDGER_EVIDENCE_ENABLED && !value.CASH_LEDGER_EVIDENCE_V2_ENABLED) return;
   const required: Array<keyof typeof value> = [

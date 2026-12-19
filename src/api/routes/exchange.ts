@@ -6,6 +6,7 @@ import {
   updateIsolatedMargin,
 } from '../../engine/margin.js';
 import { ensureAccount } from '../middleware/auth.js';
+import { staleMetaRefusal } from '../../engine/asset.js';
 import { logger } from '../../utils/logger.js';
 import type { HlExchangeAction } from '../../types/hl.js';
 
@@ -47,6 +48,14 @@ exchangeRouter.post('/', async (c) => {
           if (!Number.isFinite(size) || size <= 0 || !Number.isFinite(price) || price <= 0) {
             return c.json({ status: 'err', response: 'Size and price must be finite positive numbers' }, 400);
           }
+        }
+
+        // Fail closed: no order is placed on a dex whose stored asset metadata
+        // has not been refreshed within META_MAX_AGE_MS. Reads are unaffected.
+        const staleMeta = await staleMetaRefusal(action.orders.map((o) => o.a), Date.now());
+        if (staleMeta) {
+          logger.error({ wallet, refusal: staleMeta }, 'Order refused: stale asset metadata');
+          return c.json({ status: 'err', response: staleMeta }, 503);
         }
 
         const statuses = await placeOrders(wallet, action.orders, action.grouping);

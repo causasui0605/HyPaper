@@ -73,6 +73,14 @@ describe('WS feed freshness', () => {
         activeAssetCtx: { lastUpdateMs: T0, ageMs: 0, stale: false },
       },
       unexpected: {},
+      // No worker runs in this test, so no metadata refresh is recorded.
+      meta: {
+        maxAgeMs: 3_600_000,
+        main: { lastSuccessMs: null, ageMs: null, stale: true, lastErrorMs: null, lastError: null },
+        extraDexs: {
+          xyz: { lastSuccessMs: null, ageMs: null, stale: true, lastErrorMs: null, lastError: null },
+        },
+      },
     });
   });
 
