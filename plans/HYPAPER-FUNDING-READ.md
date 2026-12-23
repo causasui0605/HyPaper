@@ -1,7 +1,8 @@
 # HYPAPER-FUNDING-READ — userFunding reads the funding ledger in batches
 
 - status: implemented+reviewed 2026-12-23 (codex cycle 1 approve 5/5, no findings, patch 85dd4e37...; build clean, 502
-  tests). Merge, push and deploy wait for dylan's approval.
+  tests). Merged and pushed as 2096fc8. Deployed on the AWS host 2026-12-23 23:33:02Z as hypaper-app:im-2096fc8 (dylan's
+  approval of the same day); app back at 23:33:05Z.
 - numeric: false
 - found: `getUserFunding` (`src/engine/funding-history.ts`) loads every funding event of the wallet with one Redis GET
   per event, awaited one after another, and applies `startTime` / `endTime` only at the end. The cost follows the size
@@ -39,6 +40,12 @@ correction of the ledger, whatever the window.
    duplicate first); its test stubs the id function.
 
 After the deploy (its own approval): the same two host reads are timed again and the numbers are recorded here.
+
+Measured after the deploy, 23:33Z, single reads on the same two wallets (before, at 19:33Z -> after):
+- one-hour window: 3.12 s (48,246 events) -> 1.10 s (48,355 events).
+- 12-05 to now: 2.87 s (12,697 rows) -> 1.15 s (12,806 rows).
+- one-hour window: 5.39 s (78,200 events) -> 1.93 s (78,378 events).
+The cost still grows with the ledger, at about 24 microseconds per event.
 
 ## Not in scope
 
