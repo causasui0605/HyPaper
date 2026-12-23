@@ -1,6 +1,7 @@
 # HYPAPER-FUNDING-READ — userFunding reads the funding ledger in batches
 
-- status: ready 2026-12-23 (approved by dylan)
+- status: implemented+reviewed 2026-12-23 (codex cycle 1 approve 5/5, no findings, patch 85dd4e37...; build clean, 502
+  tests). Merge, push and deploy wait for dylan's approval.
 - numeric: false
 - found: `getUserFunding` (`src/engine/funding-history.ts`) loads every funding event of the wallet with one Redis GET
   per event, awaited one after another, and applies `startTime` / `endTime` only at the end. The cost follows the size

@@ -3,7 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RedisMock } from './helpers/redis-mock.js';
 import { KEYS } from '../store/keys.js';
 
-const redisMock = new RedisMock();
+const redisMock = Object.assign(new RedisMock(), {
+  async mget(keys: string[]): Promise<Array<string | null>> {
+    return Promise.all(keys.map((key) => redisMock.get(key)));
+  },
+});
 
 vi.mock('../store/redis.js', () => ({
   redis: redisMock,

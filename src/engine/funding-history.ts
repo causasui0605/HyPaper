@@ -8,9 +8,12 @@ import {
   pnlFundingEventId,
 } from '../worker/funding-worker.js';
 
+/** Most keys one MGET asks for; other queued tasks can run only between batches. */
+const MGET_BATCH_SIZE = 500;
+
 export interface FundingHistoryRedis {
   lrange(key: string, start: number, stop: number): Promise<string[]>;
-  get(key: string): Promise<string | null>;
+  mget(keys: string[]): Promise<Array<string | null>>;
 }
 
 export interface UserFundingDelta {
@@ -33,6 +36,22 @@ function requireTime(value: number | undefined, label: string): number | undefin
   return value;
 }
 
+/** Yields each id with its stored record, in the order of `ids`. */
+async function* readRecords(
+  fundingRedis: FundingHistoryRedis,
+  ids: string[],
+  keyOf: (id: string) => string,
+): AsyncGenerator<[id: string, raw: string | null]> {
+  for (let offset = 0; offset < ids.length; offset += MGET_BATCH_SIZE) {
+    const batch = ids.slice(offset, offset + MGET_BATCH_SIZE);
+    const records = await fundingRedis.mget(batch.map(keyOf));
+    if (records.length !== batch.length) {
+      throw new Error(`funding MGET returned ${records.length} records for ${batch.length} keys`);
+    }
+    for (const [index, id] of batch.entries()) yield [id, records[index]];
+  }
+}
+
 export async function getUserFunding(
   userId: string,
   startTime = 0,
@@ -48,8 +67,9 @@ export async function getUserFunding(
   if (new Set(ids).size !== ids.length) throw new Error('funding ledger contains duplicate event ids');
   const events = new Map<string, ReturnType<typeof pnlFundingEventSchema.parse>>();
   const eventRaw = new Map<string, string>();
-  for (const id of ids) {
-    const raw = await fundingRedis.get(KEYS.PNL_FUNDING_EVENT(normalizedUser, id));
+  for await (const [id, raw] of readRecords(
+    fundingRedis, ids, (eventId) => KEYS.PNL_FUNDING_EVENT(normalizedUser, eventId),
+  )) {
     if (!raw) throw new Error(`funding event ${id} is missing`);
     const event = pnlFundingEventSchema.parse(JSON.parse(raw));
     if (event.eventId !== id
@@ -70,10 +90,9 @@ export async function getUserFunding(
     throw new Error('funding correction ledger contains duplicate ids');
   }
   const corrections = new Map<string, ReturnType<typeof pnlFundingCorrectionSchema.parse>>();
-  for (const correctionId of correctionIds) {
-    const raw = await fundingRedis.get(
-      KEYS.PNL_FUNDING_CORRECTION(normalizedUser, correctionId),
-    );
+  for await (const [correctionId, raw] of readRecords(
+    fundingRedis, correctionIds, (id) => KEYS.PNL_FUNDING_CORRECTION(normalizedUser, id),
+  )) {
     if (!raw) throw new Error(`funding correction ${correctionId} is missing`);
     const correction = pnlFundingCorrectionSchema.parse(JSON.parse(raw));
     const original = events.get(correction.originalEventId);
