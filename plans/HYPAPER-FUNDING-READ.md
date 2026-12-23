@@ -24,14 +24,18 @@ correction of the ledger, whatever the window.
 2. **Same refusals.** Every current error is still raised with the same message: duplicate ids, missing event, identity
    conflict, charge conflict, missing correction, correction identity and arithmetic conflicts, multiple corrections. An
    invalid event OUTSIDE the requested window still fails the read. With several defects, the first in ledger order is
-   the one reported.
+   the one reported. Clarified 2026-12-23 before review: a record key that holds a non-string Redis type made GET raise
+   WRONGTYPE; MGET returns null for it, so the read now fails as "is missing". It is still refused; HyPaper never writes
+   such a key.
 3. **Batches.** No per-event GET is left on this path. No `MGET` has more than 500 keys, and an empty list sends none. A
    reply whose length differs from the number of keys asked is refused.
 4. **Other requests keep running.** Validation of one batch is the longest synchronous step added; a test shows that
    another queued task runs between two batches.
 5. **Tests**, with a fake Redis that counts calls: 0, 1, 500, 501 and 1,201 events; corrections in a later batch than
    the first; each refusal of item 2 placed in a later batch; an invalid event outside the window. The existing funding
-   tests pass; their Redis mock may gain `mget`, but their expected values do not change.
+   tests pass; their Redis mock may gain `mget`, but their expected values do not change. "Multiple
+   corrections" cannot arise from real ids (the correction id hashes the original event id, so the pair is refused as a
+   duplicate first); its test stubs the id function.
 
 After the deploy (its own approval): the same two host reads are timed again and the numbers are recorded here.
 
